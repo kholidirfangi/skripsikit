@@ -1,35 +1,31 @@
 @echo off
 setlocal enabledelayedexpansion
-REM Cari Python 32-bit di lokasi instalasi umum, tanpa menyentuh PATH sistem
-REM (supaya Python 64-bit yang sudah ada tidak terganggu).
+REM Build khusus Windows 7 32-bit: wajib Python 3.8 32-bit.
 
 set PY32=
 for %%P in (
-  "%LocalAppData%\Programs\Python\Python310-32\python.exe"
-  "%LocalAppData%\Programs\Python\Python311-32\python.exe"
-  "%LocalAppData%\Programs\Python\Python312-32\python.exe"
-  "%LocalAppData%\Programs\Python\Python313-32\python.exe"
-  "%LocalAppData%\Programs\Python\Python314-32\python.exe"
-  "C:\Python310-32\python.exe"
-  "C:\Python311-32\python.exe"
-  "C:\Python314-32\python.exe"
+  "%LocalAppData%\Programs\Python\Python38-32\python.exe"
+  "C:\Python38-32\python.exe"
+  "C:\Python38\python.exe"
 ) do (
   if exist %%P set PY32=%%P
 )
 
 if "%PY32%"=="" (
-  echo Python 32-bit tidak ditemukan.
-  echo Install dulu dari python.org ^(pilih "Windows installer ^(32-bit^)"^),
-  echo JANGAN centang "Add python.exe to PATH" saat instalasi.
+  echo Python 3.8 32-bit tidak ditemukan.
+  echo Install Python 3.8.10 ^(Windows x86^) dari python.org,
+  echo lalu sesuaikan path di build.bat jika lokasinya berbeda.
   pause
   exit /b 1
 )
 
 echo Memakai: %PY32%
+%PY32% --version
 %PY32% -c "import struct; print('Arsitektur:', struct.calcsize('P')*8, 'bit')"
 
-%PY32% -m pip install -r requirements.txt pyinstaller
-%PY32% -m PyInstaller --noconfirm --onefile --windowed --name SplitSkripsi split_skripsi.py
+%PY32% -m pip install pypdf==4.3.1 pyinstaller==5.13.2
+%PY32% -m PyInstaller --noconfirm --clean --windowed --onedir --name SplitSkripsi split_skripsi.py
 
-echo Selesai: dist\SplitSkripsi.exe ^(32-bit^)
+echo.
+echo Selesai: folder dist\SplitSkripsi ^(salin seluruh folder ke laptop^)
 pause

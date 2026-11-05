@@ -8,18 +8,57 @@ KNOWN_CHAPTER_KEYWORDS = [
     'PENUTUP', 'KESIMPULAN DAN SARAN', 'KESIMPULAN',
 ]
 
+KNOWN_PRELIMINARY_KEYWORDS = [
+    'HALAMAN SAMPUL', 'HALAMAN JUDUL', 'JUDUL',
+    'NOTA DINAS', 'NOTA DINAS PEMBIMBING',
+    'HALAMAN PENGESAHAN', 'LEMBAR PENGESAHAN', 'PENGESAHAN', 'PENGESAHAN SKRIPSI',
+    'HALAMAN PERNYATAAN', 'SURAT PERNYATAAN', 'PERNYATAAN KEASLIAN', 'PERNYATAAN',
+    'HALAMAN MOTTO', 'MOTTO',
+    'HALAMAN PERSEMBAHAN', 'PERSEMBAHAN',
+    'KATA PENGANTAR', 'PRAKATA',
+    'DAFTAR TABEL', 'DAFTAR GAMBAR', 'DAFTAR LAMPIRAN',
+    'DAFTAR SINGKATAN', 'DAFTAR ISTILAH', 'DAFTAR SIMBOL', 'DAFTAR NOTASI',
+    'ABSTRAK', 'ABSTRACT', 'RINGKASAN',
+]
+
 KNOWN_BACK_MATTER_KEYWORDS = [
     'DAFTAR PUSTAKA', 'DAFTAR REFERENSI', 'BIBLIOGRAPHY',
     'LAMPIRAN', 'LAMPIRAN-LAMPIRAN', 'APPENDIX', 'ATTACHMENT',
 ]
 
-BAB_PATTERN = re.compile(r'^BAB\s+[IVXLCDM]+\b', re.IGNORECASE)
+BAB_PATTERN = re.compile(
+    r'^BAB\s+([IVXLCDM]+|\d{1,2}|SATU|DUA|TIGA|EMPAT|LIMA|ENAM|TUJUH|DELAPAN|SEMBILAN|SEPULUH)\b[\.:\-\s]*',
+    re.IGNORECASE
+)
+
+NUMBERED_SUBSECTION_PATTERN = re.compile(
+    r'^(\d{1,2}\.\d{1,2})(?:[\.:\-\s]+|\s+)([A-Za-z].+)$'
+)
+NUMBERED_SUBSUBSECTION_PATTERN = re.compile(
+    r'^(\d{1,2}\.\d{1,2}\.\d{1,2})(?:[\.:\-\s]+|\s+)([A-Za-z].+)$'
+)
+LETTERED_SUBSECTION_PATTERN = re.compile(
+    r'^([A-Z])[\.:\-\s]+\s*([A-Za-z].+)$'
+)
+NUMBERED_ITEM_HEADING_PATTERN = re.compile(
+    r'^(\d{1,2})[\.:\-\s]+\s*([A-Za-z].+)$'
+)
+
+CAPTION_PATTERN = re.compile(
+    r'^(?:Tabel|Table|Gambar|Figure|Bagan|Grafik|Foto|Diagram|Peta|Lampiran)\s+\d+',
+    re.IGNORECASE
+)
+
+TOC_LINE_PATTERN = re.compile(
+    r'(\t|\.{3,}|\s{4,})\s*([0-9]+|[ivxlcdm]+)\s*$',
+    re.IGNORECASE
+)
 
 # Style yang TIDAK boleh ikut fallback deteksi BAB manual (Pass 2),
 # karena isinya daftar isi/sub-konten, bukan heading section asli.
 EXCLUDED_STYLES_FOR_FALLBACK = {
-    'toc 1', 'toc 2', 'toc 3', 'toc 4',
-    'List Paragraph', 'table of figures', 'Caption',
+    'toc 1', 'toc 2', 'toc 3', 'toc 4', 'toc 5', 'toc 6',
+    'table of figures', 'Caption',
 }
 
 # Urutan elemen sectPr sesuai spesifikasi OOXML (WAJIB, tidak boleh diacak)

@@ -7,9 +7,10 @@ from skripsikit.detection import find_section_points
 from skripsikit.interactive import interactive_review
 from skripsikit.section_breaks import create_section_breaks
 from skripsikit.page_numbering import configure_page_numbers
+from skripsikit.toc import insert_table_of_contents
 
 
-def process_document(input_file, output_file):
+def process_document(input_file, output_file, generate_toc=True):
     safe_path = sanitize_docx(input_file)
     doc = Document(safe_path)
     print(f"Membuka: {input_file}")
@@ -28,6 +29,11 @@ def process_document(input_file, output_file):
 
     print("Mengatur nomor halaman & posisi...")
     configure_page_numbers(doc, final_points)
+
+    if generate_toc:
+        print("Menghasilkan Daftar Isi otomatis...")
+        toc_res = insert_table_of_contents(doc)
+        print(f"  ✓ {toc_res['message']}")
 
     doc.save(output_file)
     print(f"\n✓ Dokumen berhasil disimpan ke: {output_file}")
