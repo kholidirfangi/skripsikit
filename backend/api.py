@@ -2,6 +2,7 @@ import tempfile
 import os
 import uuid
 import json
+from typing import Optional
 
 from fastapi import FastAPI, UploadFile, File, Form
 from fastapi.responses import FileResponse, JSONResponse
@@ -12,7 +13,12 @@ from skripsikit.sanitize import sanitize_docx
 from skripsikit.detection import find_section_points
 from skripsikit.section_breaks import create_section_breaks
 from skripsikit.page_numbering import configure_page_numbers
-from skripsikit.toc import detect_headings, insert_table_of_contents
+from skripsikit.toc import (
+    detect_headings,
+    insert_table_of_contents,
+    get_available_paragraphs_info,
+    resolve_headings_from_payload,
+)
 
 app = FastAPI(title="SkripsiKit API", version="1.1.0")
 
@@ -74,19 +80,20 @@ async def detect(file: UploadFile = File(...)):
         section_points = find_section_points(doc)
         toc_headings = detect_headings(doc)
 
-        # Ambil paragraf non-kosong agar mahasiswa bisa memilih/menambahkan titik BAB secara manual
-        available_paragraphs = [
-            {"index": i, "text": p.text.strip(), "style": p.style.name if p.style else ""}
-            for i, p in enumerate(doc.paragraphs)
-            if p.text.strip()
-        ]
+        # Ambil paragraf non-kosong agar mahasiswa bisa memilih/menambahkan BAB maupun subbab secara manual
+        available_paragraphs = get_available_paragraphs_info(doc)
 
         return JSONResponse({
             "file_id": file_id,
             "section_points": section_points,
             "available_paragraphs": available_paragraphs,
             "toc_headings": [
-                {"text": h["text"], "level": h["level"], "type": h.get("type", "HEADING")}
+                {
+                    "index": h["index"],
+                    "text": h["text"],
+                    "level": h["level"],
+                    "type": h.get("type", "HEADING"),
+                }
                 for h in toc_headings
             ],
             "toc_detected_count": len(toc_headings),
@@ -109,6 +116,7 @@ async def process(
     file_id: str = Form(...),
     section_points: str = Form(...),
     generate_toc: bool = Form(True),
+    toc_headings: Optional[str] = Form(None),
 ):
     """
     Tahap 2: Menerapkan section break, penomoran halaman skripsi (Romawi/Arab),
@@ -129,6 +137,15 @@ async def process(
             status_code=400,
         )
 
+    parsed_toc_headings = None
+    if toc_headings is not None:
+        try:
+            parsed_toc_headings = json.loads(toc_headings)
+            if not isinstance(parsed_toc_headings, list):
+                parsed_toc_headings = None
+        except Exception:
+            parsed_toc_headings = None
+
     try:
         doc = Document(input_path)
 
@@ -136,27 +153,16 @@ async def process(
         create_section_breaks(doc, final_points)
         summary = configure_page_numbers(doc, final_points)
 
-        
-        # DIAGNOSTIK: Bandingkan heading sebelum dan sesudah pemformatan
-        headings_after_format = detect_headings(doc)
-
-        print("\n========== DIAGNOSTIK TOC ==========")
-        print(
-            "Jumlah heading setelah section break dan page numbering:",
-            len(headings_after_format)
-        )
-
-        for heading in headings_after_format[:15]:
-            print("-", heading["level"], heading["text"])
-
-        print("====================================\n")
-
-
         # 2. Terapkan Daftar Isi Otomatis jika diaktifkan
         toc_summary = None
         if generate_toc:
             try:
-                toc_result = insert_table_of_contents(doc)
+                resolved_toc = (
+                    resolve_headings_from_payload(doc, parsed_toc_headings)
+                    if parsed_toc_headings is not None
+                    else None
+                )
+                toc_result = insert_table_of_contents(doc, headings=resolved_toc)
                 toc_summary = toc_result
 
                 if toc_result.get("status") == "success":

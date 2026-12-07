@@ -7,14 +7,18 @@ export type SectionPoint = {
 
 export type DocumentParagraph = {
   index: number;
+  toc_index?: number | null;
   text: string;
+  display_text?: string;
   style: string;
 };
 
 export type TOCHeading = {
+  index?: number | null;
   text: string;
   level: number;
   type?: string;
+  manual?: boolean;
 };
 
 export type DetectResponse = {
