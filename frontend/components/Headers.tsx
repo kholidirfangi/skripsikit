@@ -8,7 +8,7 @@ export default function Header() {
   }
 
   return (
-    <header className="border-b border-slate-200 bg-white/80 backdrop-blur-sm sticky top-0 z-20">
+    <header className="border-b border-slate-200 bg-linear-to-b from-white via-90% to-blue-50 backdrop-blur-sm sticky top-0 z-20">
       <div className="max-w-4xl mx-auto px-6 py-4 flex items-center justify-between">
         <div className="flex items-center gap-2.5">
           <div className="relative w-9 h-9 rounded-xl bg-slate-900 flex items-center justify-center shrink-0">
