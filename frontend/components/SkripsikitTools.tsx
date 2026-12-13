@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useMemo } from "react";
 import {
   Upload,
   FileText,
@@ -15,6 +15,8 @@ import {
   ChevronDown,
   ChevronUp,
   Info,
+  Undo2,
+  AlertTriangle,
 } from "lucide-react";
 import {
   SectionPoint,
@@ -27,17 +29,119 @@ import StepIndicator from "./StepIndicator";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL;
 
-const confidenceStyle: Record<SectionPoint["confidence"], string> = {
-  tinggi: "bg-emerald-50 text-emerald-700 border-emerald-200",
-  sedang: "bg-amber-50 text-amber-700 border-amber-200",
-  RENDAH: "bg-red-50 text-red-700 border-red-200",
-  manual: "bg-blue-50 text-blue-700 border-blue-200",
-};
-
 const typeLabel: Record<SectionPoint["type"], string> = {
-  BAB: "Bab",
+  BAB: "BAB",
   BACK_MATTER: "Lampiran/Pustaka",
 };
+
+/* ------------------------------------------------------------------ */
+/* Helper: angka romawi                                                */
+/* ------------------------------------------------------------------ */
+
+const ROMAN_VALUES: Record<string, number> = {
+  I: 1,
+  V: 5,
+  X: 10,
+  L: 50,
+  C: 100,
+};
+
+function romanToInt(s: string): number {
+  let total = 0;
+  for (let i = 0; i < s.length; i++) {
+    const cur = ROMAN_VALUES[s[i]] ?? 0;
+    const next = ROMAN_VALUES[s[i + 1]] ?? 0;
+    total += cur < next ? -cur : cur;
+  }
+  return total;
+}
+
+function intToRoman(n: number): string {
+  const map: [number, string][] = [
+    [100, "C"],
+    [90, "XC"],
+    [50, "L"],
+    [40, "XL"],
+    [10, "X"],
+    [9, "IX"],
+    [5, "V"],
+    [4, "IV"],
+    [1, "I"],
+  ];
+  let out = "";
+  for (const [v, s] of map) {
+    while (n >= v) {
+      out += s;
+      n -= v;
+    }
+  }
+  return out;
+}
+
+/* ------------------------------------------------------------------ */
+/* Helper: cari item yang mencurigakan + BAB yang loncat               */
+/* ------------------------------------------------------------------ */
+
+function analyzeSections(points: SectionPoint[]) {
+  const reasons = new Map<number, string>(); // index paragraf -> alasan
+  const byNumber = new Map<number, SectionPoint[]>();
+  const clean = (p: SectionPoint) => p.text.replace(/\n/g, " ").trim();
+
+  for (const p of points) {
+    const text = clean(p);
+    const isAuto = p.confidence !== "manual"; // pilihan manual user tidak dicurigai
+
+    if (p.type === "BAB") {
+      if (isAuto && text.split(/\s+/).length > 8) {
+        reasons.set(p.index, "teksnya panjang seperti kalimat, bukan judul");
+      }
+      const m = text.match(/^BAB\s+([IVXLC]+)\b/i);
+      if (m) {
+        const n = romanToInt(m[1].toUpperCase());
+        byNumber.set(n, [...(byNumber.get(n) ?? []), p]);
+      }
+    }
+
+    if (
+      isAuto &&
+      String(p.confidence).toLowerCase() === "rendah" &&
+      !reasons.has(p.index)
+    ) {
+      reasons.set(p.index, "deteksi otomatis kurang yakin");
+    }
+  }
+
+  // Duplikat nomor BAB: pertahankan kandidat terbaik, tandai sisanya
+  const rank = (p: SectionPoint) => {
+    const t = clean(p);
+    return (
+      (reasons.has(p.index) ? 100 : 0) +
+      (t === t.toUpperCase() ? 0 : 10) +
+      t.length / 1000
+    );
+  };
+  for (const group of byNumber.values()) {
+    if (group.length < 2) continue;
+    [...group]
+      .sort((a, b) => rank(a) - rank(b))
+      .slice(1)
+      .forEach((p) => {
+        if (p.confidence !== "manual" && !reasons.has(p.index)) {
+          reasons.set(p.index, "nomor BAB ini muncul lebih dari sekali");
+        }
+      });
+  }
+
+  // Nomor BAB yang loncat (misal ada I, II, IV tanpa III)
+  const nums = [...byNumber.keys()];
+  const max = nums.length ? Math.max(...nums) : 0;
+  const missing: string[] = [];
+  for (let n = 1; n <= max; n++) {
+    if (!byNumber.has(n)) missing.push(`BAB ${intToRoman(n)}`);
+  }
+
+  return { reasons, missing };
+}
 
 export default function SkripsiKitTool() {
   const [step, setStep] = useState<Step>("upload");
@@ -46,6 +150,8 @@ export default function SkripsiKitTool() {
   const [processing, setProcessing] = useState(false);
   const [detectResult, setDetectResult] = useState<DetectResponse | null>(null);
   const [sectionPoints, setSectionPoints] = useState<SectionPoint[]>([]);
+  const [removedPoints, setRemovedPoints] = useState<SectionPoint[]>([]);
+  const [showRemoved, setShowRemoved] = useState(false);
   const [summary, setSummary] = useState<SummaryItem[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [showAddModal, setShowAddModal] = useState(false);
@@ -61,11 +167,18 @@ export default function SkripsiKitTool() {
   const [selectedTocLevel, setSelectedTocLevel] = useState<1 | 2 | 3>(2);
   const [customTocText, setCustomTocText] = useState("");
 
+  const { reasons, missing } = useMemo(
+    () => analyzeSections(sectionPoints),
+    [sectionPoints],
+  );
+
   function resetAll() {
     setStep("upload");
     setFile(null);
     setDetectResult(null);
     setSectionPoints([]);
+    setRemovedPoints([]);
+    setShowRemoved(false);
     setSummary([]);
     setError(null);
     setShowAddModal(false);
@@ -90,8 +203,8 @@ export default function SkripsiKitTool() {
       selectedTocLevel === 1
         ? "BAB"
         : selectedTocLevel === 2
-        ? "SUBSECTION"
-        : "SUBSUBSECTION";
+          ? "SUBSECTION"
+          : "SUBSUBSECTION";
 
     const newHeading: TOCHeading = {
       index: selectedTocParaIndex,
@@ -103,7 +216,11 @@ export default function SkripsiKitTool() {
 
     setTocHeadings((prev) => {
       const updated = [...prev, newHeading];
-      updated.sort((a, b) => (a.index ?? Number.MAX_SAFE_INTEGER) - (b.index ?? Number.MAX_SAFE_INTEGER));
+      updated.sort(
+        (a, b) =>
+          (a.index ?? Number.MAX_SAFE_INTEGER) -
+          (b.index ?? Number.MAX_SAFE_INTEGER),
+      );
       return updated;
     });
 
@@ -121,7 +238,7 @@ export default function SkripsiKitTool() {
   function handleAddPoint() {
     if (selectedParaIndex === null || !detectResult?.available_paragraphs) return;
     const targetPara = detectResult.available_paragraphs.find(
-      (p) => p.index === selectedParaIndex
+      (p) => p.index === selectedParaIndex,
     );
     if (!targetPara) return;
 
@@ -137,6 +254,8 @@ export default function SkripsiKitTool() {
       updated.sort((a, b) => a.index - b.index);
       return updated;
     });
+    // Kalau paragraf ini sebelumnya dikecualikan, hapus dari daftar "dikecualikan"
+    setRemovedPoints((prev) => prev.filter((p) => p.index !== newPoint.index));
 
     setShowAddModal(false);
     setSelectedParaIndex(null);
@@ -172,6 +291,8 @@ export default function SkripsiKitTool() {
 
       setDetectResult(data);
       setSectionPoints(data.section_points ?? []);
+      setRemovedPoints([]);
+      setShowRemoved(false);
       setTocHeadings(data.toc_headings ?? []);
       setStep("review");
     } catch (err) {
@@ -183,8 +304,24 @@ export default function SkripsiKitTool() {
     }
   }
 
+  // Mengeluarkan item dari penomoran. Teks di dokumen tidak berubah.
   function handleRemove(index: number) {
+    const target = sectionPoints.find((p) => p.index === index);
+    if (!target) return;
     setSectionPoints((prev) => prev.filter((p) => p.index !== index));
+    setRemovedPoints((prev) =>
+      [...prev, target].sort((a, b) => a.index - b.index),
+    );
+  }
+
+  function handleRestore(index: number) {
+    const target = removedPoints.find((p) => p.index === index);
+    if (!target) return;
+    setRemovedPoints((prev) => prev.filter((p) => p.index !== index));
+    setSectionPoints((prev) => {
+      if (prev.some((p) => p.index === index)) return prev;
+      return [...prev, target].sort((a, b) => a.index - b.index);
+    });
   }
 
   async function handleProcess() {
@@ -248,10 +385,10 @@ export default function SkripsiKitTool() {
       {step === "upload" && (
         <div className="bg-white border border-slate-200 rounded-2xl p-10 text-center">
           <h1 className="text-2xl font-bold text-center">
-            Penomoran Skripsi Otomatis
+            Periksa Struktur Skripsimu
           </h1>
           <p className="text-center text-sm text-gray-500 mb-5">
-            Beri nomor skripsimu dalam hitungan detik
+            Periksa semua bagain sebelum diproses.
           </p>
           <label
             htmlFor="file-upload"
@@ -303,9 +440,22 @@ export default function SkripsiKitTool() {
             <div>
               <h2 className="font-semibold text-slate-900">
                 {sectionPoints.length} bagian terdeteksi
+                {reasons.size > 0 ? (
+                  <span className="ml-2 text-amber-600">
+                    · {reasons.size} perlu dicek
+                  </span>
+                ) : (
+                  sectionPoints.length > 0 && (
+                    <span className="ml-2 text-emerald-600 inline-flex items-center gap-1">
+                      · <CheckCircle2 className="w-4 h-4" /> semua tampak sesuai
+                    </span>
+                  )
+                )}
               </h2>
               <p className="text-sm text-slate-500 mt-1">
-                Periksa daftar di bawah. Hapus item yang salah atau tambahkan BAB secara manual jika terlewat.
+                Isi dokumenmu tidak diubah. Tombol &ldquo;Bukan judul&rdquo; hanya
+                mengeluarkan item dari penomoran. Tambahkan BAB manual jika ada
+                yang terlewat.
               </p>
             </div>
             <button
@@ -322,37 +472,96 @@ export default function SkripsiKitTool() {
             </button>
           </div>
 
+          {missing.length > 0 && (
+            <div className="px-6 py-3 bg-amber-50 border-b border-amber-100 flex items-start gap-2 text-xs text-amber-800">
+              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+              <p>
+                {missing.join(", ")} tidak ditemukan. Gunakan &ldquo;Tambah
+                BAB&rdquo; jika bagian ini memang ada di dokumen.
+              </p>
+            </div>
+          )}
+
           <ul className="divide-y divide-slate-100">
-            {sectionPoints.map((point) => (
-              <li
-                key={point.index}
-                className="flex items-center justify-between gap-4 px-6 py-3.5 hover:bg-slate-50 transition-colors"
-              >
-                <div className="flex items-center gap-3 min-w-0">
-                  <span
-                    className={`text-xs font-medium px-2 py-0.5 rounded-full border shrink-0 ${confidenceStyle[point.confidence]}`}
-                  >
-                    {typeLabel[point.type]}
-                  </span>
-                  <span className="text-sm text-slate-700 truncate">
-                    {point.text.replace(/\n/g, " ")}
-                  </span>
-                </div>
-                <button
-                  onClick={() => handleRemove(point.index)}
-                  className="shrink-0 p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-md transition-colors"
-                  aria-label="Hapus"
+            {sectionPoints.map((point) => {
+              const reason = reasons.get(point.index);
+              return (
+                <li
+                  key={point.index}
+                  className={`flex items-start justify-between gap-4 px-6 py-3.5 transition-colors ${reason ? "bg-amber-50/60" : "hover:bg-slate-50"
+                    }`}
                 >
-                  <Trash2 className="w-4 h-4" />
-                </button>
-              </li>
-            ))}
+                  <div className="min-w-0">
+                    <p
+                      className="text-sm font-medium text-slate-900 truncate"
+                      title={point.text}
+                    >
+                      {point.text.replace(/\n/g, " ")}
+                    </p>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      Dikenali sebagai {typeLabel[point.type]}
+                      {point.confidence === "manual" && " · ditambahkan manual"}
+                    </p>
+                    {reason && (
+                      <p className="text-xs text-amber-700 mt-1 flex items-center gap-1">
+                        <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                        Kemungkinan bukan judul: {reason}
+                      </p>
+                    )}
+                  </div>
+                  <button
+                    onClick={() => handleRemove(point.index)}
+                    className={`shrink-0 px-2.5 py-1.5 text-xs font-medium rounded-md border transition-colors ${reason
+                      ? "bg-red-500 border-amber-300 text-white hover:bg-red-700"
+                      : "border-slate-200 bg-red-500 text-white hover:bg-red-700"
+                      }`}
+                  >
+                    Hapus
+                  </button>
+                </li>
+              );
+            })}
             {sectionPoints.length === 0 && (
               <li className="px-6 py-8 text-center text-sm text-slate-400">
-                Semua item sudah dihapus.
+                Semua bagian dikecualikan. Gunakan &ldquo;Tambah BAB&rdquo; atau
+                kembalikan item dari daftar di bawah.
               </li>
             )}
           </ul>
+
+          {removedPoints.length > 0 && (
+            <div className="border-t border-slate-100 px-6 py-3 text-xs">
+              <button
+                type="button"
+                onClick={() => setShowRemoved((v) => !v)}
+                className="text-slate-500 hover:text-slate-700 font-medium"
+              >
+                {showRemoved ? "Sembunyikan" : "Lihat"} yang dikecualikan (
+                {removedPoints.length})
+              </button>
+              {showRemoved && (
+                <ul className="mt-2 space-y-1.5">
+                  {removedPoints.map((p) => (
+                    <li
+                      key={p.index}
+                      className="flex items-center justify-between gap-3"
+                    >
+                      <span className="truncate text-slate-500 line-through">
+                        {p.text.replace(/\n/g, " ")}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => handleRestore(p.index)}
+                        className="shrink-0 inline-flex items-center gap-1 text-blue-700 hover:underline"
+                      >
+                        <Undo2 className="w-3.5 h-3.5" /> Kembalikan
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
 
           {/* Pengaturan Daftar Isi Otomatis */}
           <div className="border-t border-slate-100 p-6 bg-slate-50/50 space-y-4">
@@ -363,7 +572,10 @@ export default function SkripsiKitTool() {
                 </div>
                 <div>
                   <div className="flex items-center gap-2 flex-wrap">
-                    <label htmlFor="toggle-toc" className="font-semibold text-sm text-slate-900 cursor-pointer">
+                    <label
+                      htmlFor="toggle-toc"
+                      className="font-semibold text-sm text-slate-900 cursor-pointer"
+                    >
                       Generate Daftar Isi Otomatis
                     </label>
                     <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200">
@@ -371,7 +583,9 @@ export default function SkripsiKitTool() {
                     </span>
                   </div>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    Otomatis membuat atau memperbarui halaman Daftar Isi dengan hierarki BAB dan subbab berformat standar skripsi, tanpa mengubah isi dokumen asli.
+                    Otomatis membuat atau memperbarui halaman Daftar Isi dengan
+                    hierarki BAB dan subbab berformat standar skripsi, tanpa
+                    mengubah isi dokumen asli.
                   </p>
                 </div>
               </div>
@@ -411,7 +625,10 @@ export default function SkripsiKitTool() {
                 <div className="flex items-start gap-2.5 p-3 text-xs rounded-xl bg-blue-50/70 border border-blue-100 text-blue-800">
                   <Info className="w-4 h-4 shrink-0 text-blue-600 mt-0.5" />
                   <p>
-                    Daftar Isi disematkan menggunakan Microsoft Word native TOC field dan mempertahankan format isi asli skripsi. Jika ada subbab yang terlewat, klik <strong>Tambah Sub Bab</strong> di atas.
+                    Daftar Isi disematkan menggunakan Microsoft Word native TOC
+                    field dan mempertahankan format isi asli skripsi. Jika ada
+                    subbab yang terlewat, klik <strong>Tambah Sub Bab</strong> di
+                    atas.
                   </p>
                 </div>
 
@@ -423,7 +640,9 @@ export default function SkripsiKitTool() {
                       onClick={() => setShowTocPreview(!showTocPreview)}
                       className="w-full flex items-center justify-between px-4 py-2.5 bg-slate-50 hover:bg-slate-100 text-slate-700 font-medium transition-colors"
                     >
-                      <span>Preview &amp; Edit Struktur Daftar Isi ({tocHeadings.length})</span>
+                      <span>
+                        Preview &amp; Edit Struktur Daftar Isi ({tocHeadings.length})
+                      </span>
                       {showTocPreview ? (
                         <ChevronUp className="w-4 h-4 text-slate-500" />
                       ) : (
@@ -440,13 +659,12 @@ export default function SkripsiKitTool() {
                           >
                             <div className="flex items-center gap-2 min-w-0">
                               <span
-                                className={`text-[10px] font-mono px-1.5 py-0.2 rounded border shrink-0 ${
-                                  h.level === 1
-                                    ? "bg-purple-50 text-purple-700 border-purple-200 font-semibold"
-                                    : h.level === 2
+                                className={`text-[10px] font-mono px-1.5 py-0.2 rounded border shrink-0 ${h.level === 1
+                                  ? "bg-purple-50 text-purple-700 border-purple-200 font-semibold"
+                                  : h.level === 2
                                     ? "bg-slate-100 text-slate-700 border-slate-200"
                                     : "bg-gray-50 text-gray-500 border-gray-200"
-                                }`}
+                                  }`}
                               >
                                 L{h.level}
                               </span>
@@ -455,13 +673,16 @@ export default function SkripsiKitTool() {
                                   Manual
                                 </span>
                               )}
-                              <span className="truncate text-slate-800">{h.text}</span>
+                              <span className="truncate text-slate-800">
+                                {h.text}
+                              </span>
                             </div>
                             <button
                               type="button"
                               onClick={() => handleRemoveTocHeading(i)}
                               className="shrink-0 p-1 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded transition-colors"
                               aria-label="Hapus dari Daftar Isi"
+                              title="Hapus dari Daftar Isi"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>
@@ -513,12 +734,14 @@ export default function SkripsiKitTool() {
                   Tambah Titik BAB Manual
                 </h3>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Pilih judul BAB atau paragraf pemisah dari dokumen yang terlewat oleh deteksi.
+                  Pilih judul BAB atau paragraf pemisah dari dokumen yang
+                  terlewat oleh deteksi.
                 </p>
               </div>
               <button
                 onClick={() => setShowAddModal(false)}
                 className="text-slate-400 hover:text-slate-600 p-1 rounded-lg"
+                aria-label="Tutup"
               >
                 <XCircle className="w-5 h-5" />
               </button>
@@ -539,7 +762,9 @@ export default function SkripsiKitTool() {
                     }`}
                 >
                   <span className="font-semibold block">BAB</span>
-                  <span className="text-[11px] opacity-75">Halaman 1 bawah, lanjut kanan atas</span>
+                  <span className="text-[11px] opacity-75">
+                    Halaman 1 bawah, lanjut kanan atas
+                  </span>
                 </button>
                 <button
                   type="button"
@@ -550,7 +775,9 @@ export default function SkripsiKitTool() {
                     }`}
                 >
                   <span className="font-semibold block">Lampiran / Pustaka</span>
-                  <span className="text-[11px] opacity-75">Format bagian akhir skripsi</span>
+                  <span className="text-[11px] opacity-75">
+                    Format bagian akhir skripsi
+                  </span>
                 </button>
               </div>
             </div>
@@ -574,19 +801,23 @@ export default function SkripsiKitTool() {
               {/* Daftar kandidat paragraf */}
               <div className="max-h-60 overflow-y-auto border border-slate-200 rounded-lg divide-y divide-slate-100">
                 {(() => {
-                  const existingIndices = new Set(sectionPoints.map((p) => p.index));
+                  const existingIndices = new Set(
+                    sectionPoints.map((p) => p.index),
+                  );
                   const candidates = (detectResult?.available_paragraphs ?? []).filter(
                     (p) =>
                       !existingIndices.has(p.index) &&
                       (!searchQuery.trim() ||
                         p.text.toLowerCase().includes(searchQuery.toLowerCase()) ||
-                        p.style.toLowerCase().includes(searchQuery.toLowerCase()))
+                        p.style.toLowerCase().includes(searchQuery.toLowerCase())),
                   );
 
                   if (candidates.length === 0) {
                     return (
                       <div className="p-4 text-center text-xs text-slate-400">
-                        {searchQuery ? "Tidak ada paragraf yang cocok." : "Semua paragraf sudah ada di daftar."}
+                        {searchQuery
+                          ? "Tidak ada paragraf yang cocok."
+                          : "Semua paragraf sudah ada di daftar."}
                       </div>
                     );
                   }
@@ -647,12 +878,14 @@ export default function SkripsiKitTool() {
                   Tambah Sub Bab Manual ke Daftar Isi
                 </h3>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Pilih judul atau subbab dari dokumen yang terlewat oleh deteksi otomatis.
+                  Pilih judul atau subbab dari dokumen yang terlewat oleh
+                  deteksi otomatis.
                 </p>
               </div>
               <button
                 onClick={() => setShowAddTocModal(false)}
                 className="text-slate-400 hover:text-slate-600 p-1 rounded-lg"
+                aria-label="Tutup"
               >
                 <XCircle className="w-5 h-5" />
               </button>
@@ -667,11 +900,10 @@ export default function SkripsiKitTool() {
                 <button
                   type="button"
                   onClick={() => setSelectedTocLevel(1)}
-                  className={`px-3 py-2 text-xs font-medium rounded-lg border text-left transition-colors ${
-                    selectedTocLevel === 1
-                      ? "border-blue-500 bg-blue-50 text-blue-700"
-                      : "border-slate-200 text-slate-600 hover:bg-slate-50"
-                  }`}
+                  className={`px-3 py-2 text-xs font-medium rounded-lg border text-left transition-colors ${selectedTocLevel === 1
+                    ? "border-blue-500 bg-blue-50 text-blue-700"
+                    : "border-slate-200 text-slate-600 hover:bg-slate-50"
+                    }`}
                 >
                   <span className="font-semibold block">Level 1</span>
                   <span className="text-[11px] opacity-75">BAB / Halaman</span>
@@ -679,11 +911,10 @@ export default function SkripsiKitTool() {
                 <button
                   type="button"
                   onClick={() => setSelectedTocLevel(2)}
-                  className={`px-3 py-2 text-xs font-medium rounded-lg border text-left transition-colors ${
-                    selectedTocLevel === 2
-                      ? "border-blue-500 bg-blue-50 text-blue-700"
-                      : "border-slate-200 text-slate-600 hover:bg-slate-50"
-                  }`}
+                  className={`px-3 py-2 text-xs font-medium rounded-lg border text-left transition-colors ${selectedTocLevel === 2
+                    ? "border-blue-500 bg-blue-50 text-blue-700"
+                    : "border-slate-200 text-slate-600 hover:bg-slate-50"
+                    }`}
                 >
                   <span className="font-semibold block">Level 2</span>
                   <span className="text-[11px] opacity-75">Sub Bab (A., 1.1)</span>
@@ -691,11 +922,10 @@ export default function SkripsiKitTool() {
                 <button
                   type="button"
                   onClick={() => setSelectedTocLevel(3)}
-                  className={`px-3 py-2 text-xs font-medium rounded-lg border text-left transition-colors ${
-                    selectedTocLevel === 3
-                      ? "border-blue-500 bg-blue-50 text-blue-700"
-                      : "border-slate-200 text-slate-600 hover:bg-slate-50"
-                  }`}
+                  className={`px-3 py-2 text-xs font-medium rounded-lg border text-left transition-colors ${selectedTocLevel === 3
+                    ? "border-blue-500 bg-blue-50 text-blue-700"
+                    : "border-slate-200 text-slate-600 hover:bg-slate-50"
+                    }`}
                 >
                   <span className="font-semibold block">Level 3</span>
                   <span className="text-[11px] opacity-75">Sub-Sub (1., 1.1.1)</span>
@@ -724,24 +954,34 @@ export default function SkripsiKitTool() {
                   const existingTocIndices = new Set(
                     tocHeadings
                       .map((h) => h.index)
-                      .filter((idx): idx is number => typeof idx === "number")
+                      .filter((idx): idx is number => typeof idx === "number"),
                   );
-                  const candidates = (detectResult?.available_paragraphs ?? []).filter((p) => {
-                    const targetIdx = p.toc_index ?? p.index;
-                    const labelText = p.display_text ?? p.text;
-                    return (
-                      !existingTocIndices.has(targetIdx) &&
-                      (!tocSearchQuery.trim() ||
-                        labelText.toLowerCase().includes(tocSearchQuery.toLowerCase()) ||
-                        p.text.toLowerCase().includes(tocSearchQuery.toLowerCase()) ||
-                        p.style.toLowerCase().includes(tocSearchQuery.toLowerCase()))
-                    );
-                  });
+                  const candidates = (detectResult?.available_paragraphs ?? []).filter(
+                    (p) => {
+                      const targetIdx = p.toc_index ?? p.index;
+                      const labelText = p.display_text ?? p.text;
+                      return (
+                        !existingTocIndices.has(targetIdx) &&
+                        (!tocSearchQuery.trim() ||
+                          labelText
+                            .toLowerCase()
+                            .includes(tocSearchQuery.toLowerCase()) ||
+                          p.text
+                            .toLowerCase()
+                            .includes(tocSearchQuery.toLowerCase()) ||
+                          p.style
+                            .toLowerCase()
+                            .includes(tocSearchQuery.toLowerCase()))
+                      );
+                    },
+                  );
 
                   if (candidates.length === 0) {
                     return (
                       <div className="p-4 text-center text-xs text-slate-400">
-                        {tocSearchQuery ? "Tidak ada paragraf yang cocok." : "Semua paragraf sudah ada di Daftar Isi."}
+                        {tocSearchQuery
+                          ? "Tidak ada paragraf yang cocok."
+                          : "Semua paragraf sudah ada di Daftar Isi."}
                       </div>
                     );
                   }
@@ -757,11 +997,10 @@ export default function SkripsiKitTool() {
                           setSelectedTocParaIndex(targetIdx);
                           setCustomTocText(labelText);
                         }}
-                        className={`p-2.5 text-xs cursor-pointer transition-colors ${
-                          isSelected
-                            ? "bg-blue-50 text-blue-900 border-l-4 border-blue-600"
-                            : "hover:bg-slate-50 text-slate-700"
-                        }`}
+                        className={`p-2.5 text-xs cursor-pointer transition-colors ${isSelected
+                          ? "bg-blue-50 text-blue-900 border-l-4 border-blue-600"
+                          : "hover:bg-slate-50 text-slate-700"
+                          }`}
                       >
                         <div className="flex items-center justify-between gap-2">
                           <span className="font-medium truncate">{labelText}</span>
@@ -779,7 +1018,8 @@ export default function SkripsiKitTool() {
             {/* Edit Teks Tampilan */}
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">
-                Teks yang Ditampilkan di Daftar Isi (otomatis terisi saat memilih paragraf, atau ketik manual)
+                Teks yang Ditampilkan di Daftar Isi (otomatis terisi saat memilih
+                paragraf, atau ketik manual)
               </label>
               <input
                 type="text"

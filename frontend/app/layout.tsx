@@ -8,9 +8,9 @@ const plusJakartaSans = Plus_Jakarta_Sans({
 });
 
 export const metadata: Metadata = {
-  title: "SkripsiKit — Format Nomor Halaman Skripsi Otomatis",
+  title: "SkripsiKit — Format Nomor Halaman & Daftar Isi Skripsi Otomatis",
   description:
-    "Rapikan format nomor halaman skripsi kamu otomatis, sesuai kaidah penulisan karya ilmiah.",
+    "Buat Penomoran Halaman & Daftar Isi Otomatis, sesuai kaidah penulisan karya ilmiah.",
 };
 
 export default function RootLayout({
