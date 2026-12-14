@@ -388,7 +388,7 @@ export default function SkripsiKitTool() {
             Periksa Struktur Skripsimu
           </h1>
           <p className="text-center text-sm text-gray-500 mb-5">
-            Periksa semua bagain sebelum diproses.
+            Periksa semua bagian sebelum di unduh.
           </p>
           <label
             htmlFor="file-upload"

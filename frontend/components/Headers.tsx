@@ -1,6 +1,7 @@
 'use client';
 
 import { ListOrdered, ArrowRight } from 'lucide-react';
+import Image from 'next/image';
 
 export default function Header() {
   function scrollToTool() {
@@ -12,12 +13,19 @@ export default function Header() {
       <div className="max-w-4xl mx-auto px-6 py-4 flex items-center justify-between">
         <div className="flex items-center gap-2.5">
           <div className="relative w-9 h-9 rounded-xl bg-slate-900 flex items-center justify-center shrink-0">
-            <ListOrdered className="w-5 h-5 text-white" strokeWidth={2.25} />
+            <Image
+              src="/logo.png"
+              alt="NaskahKit"
+              width={36}
+              height={36}
+              priority
+              className="w-full h-full object-contain"
+            />
           </div>
           <div className="leading-tight">
-            <p className="font-semibold text-slate-900 text-[15px]">SkripsiKit</p>
+            <p className="font-semibold text-slate-900 text-[15px]">NaskahKit</p>
             <p className="text-xs text-slate-400 hidden sm:block">
-              Penomoran halaman skripsi otomatis
+              Format Naskah Otomatis
             </p>
           </div>
         </div>
